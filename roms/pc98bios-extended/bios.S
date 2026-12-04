@@ -1494,14 +1494,14 @@ int18_make_key_data:
 
 int18_mode_set:
 	/*
-	 * Bit 7 is the Xa-class 31-kHz capability latch, not part of the mode
-	 * value supplied by callers.  NEC Windows writes AL=00h while taking
-	 * ownership of the display; replacing the whole byte makes NTDETECT
-	 * later see a pre-Xa CRT.  NEC firmware preserves the bit (84h
-	 * becomes 80h).
+	 * Bit 7 is the Xa-class 31-kHz capability latch and bit 6 is the
+	 * CRT type, not part of the mode value supplied by callers.  NEC
+	 * Windows writes AL=00h while taking ownership of the display;
+	 * replacing the whole byte makes NTDETECT later see a pre-Xa CRT.
+	 * NEC firmware preserves both bits (84h becomes 80h).
 	 */
-	andb	$0x7f, %al
-	andb	$0x80, CRT_MODE
+	andb	$0x3f, %al
+	andb	$0xc0, CRT_MODE
 	orb	%al, CRT_MODE
 	/*
 	 * Program the text GDC mode 1 from the mode value.  The helper lives
@@ -1580,19 +1580,18 @@ int18_cursor_type:
 	pushw	%ax
 	andb	$0x01, %al
 	shlb	$5, %al
-	movb	%al, CRT_CURSOR
-	andb	$0xbf, CRT_MODE
+	movb	%al, CRT_CURSOR		/* 00h/20h: clears the visibility bit */
 	call	gdc_cursor_form
 	popw	%ax
 	jmp	int18_return
 
 int18_cursor_start:
-	orb	$0x40, CRT_MODE
+	orb	$0x40, CRT_CURSOR
 	call	gdc_cursor_form
 	jmp	int18_return
 
 int18_cursor_stop:
-	andb	$0xbf, CRT_MODE
+	andb	$0xbf, CRT_CURSOR
 	call	gdc_cursor_form
 	jmp	int18_return
 
@@ -1934,8 +1933,11 @@ int18_graph_palette:
 	jmp	int18_return
 
 /*
- * Program the text GDC cursor form.  CRT_MODE bit 6 mirrors the BIOS cursor
- * visibility state; CRT_CURSOR bit 5 selects steady (1) versus blinking (0).
+ * Program the text GDC cursor form.  CRT_CURSOR bit 6 is the BIOS cursor
+ * visibility state; bit 5 selects steady (1) versus blinking (0).  Keep the
+ * visibility flag out of CRT_MODE because 0000:053Ch bit 6 is the bus-visible
+ * CRT type (0 = standard, 1 = high-resolution), which applications such as VZ
+ * use to size their text plane.
  */
 gdc_cursor_form:
 	pushw	%ax
@@ -1946,12 +1948,13 @@ gdc_cursor_form:
 	outb	%al, %dx
 	movw	$GDC_TEXT_PARAM, %dx
 	movb	CRT_RASTER, %al
-	testb	$0x40, CRT_MODE
+	testb	$0x40, CRT_CURSOR
 	jz	1f
 	orb	$0x80, %al
 1:
 	outb	%al, %dx
 	movb	CRT_CURSOR, %al
+	andb	$0xbf, %al		/* bit 6 is the visibility flag, not CSRFORM data */
 	outb	%al, %dx
 	movb	CRT_RASTER, %bl
 	shlb	$3, %bl
