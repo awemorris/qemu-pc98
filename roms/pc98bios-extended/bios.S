@@ -1503,6 +1503,11 @@ int18_mode_set:
 	andb	$0x3f, %al
 	andb	$0xc0, CRT_MODE
 	orb	%al, CRT_MODE
+	/*
+	 * Program the text GDC mode 1 from the mode value.  The helper lives
+	 * after the fixed option-ROM entries so this call cannot move them.
+	 */
+	call	text_mode1_set
 	jmp	int18_return
 
 int18_mode_get:
@@ -3894,6 +3899,35 @@ ascii_table:
 	.ascii	"zxcvbnm,./"
 	.byte	0x00, 0x20
 ascii_table_end:
+
+/*
+ * Program text GDC mode 1 from the mode value in AL.  Bit 2 selects
+ * ATRSEL (0 = vertical-line attribute, 1 = simple graphic), bit 1 the
+ * 40-column width and bit 3 KAC.  Leaving ATRSEL set after a mode change
+ * turns vertical-line attributes into simple-graphic mosaics (FILMTN's
+ * window frame), so AH=0Ah must update the register like the firmware.
+ */
+text_mode1_set:
+	pushw	%ax
+	pushw	%bx
+	movb	%al, %bl
+	movb	%bl, %al
+	shrb	$2, %al
+	andb	$0x01, %al		/* ATRSEL: register 0 */
+	outb	%al, $GDC_MODE_1
+	movb	%bl, %al
+	shrb	$1, %al
+	andb	$0x01, %al
+	orb	$0x04, %al		/* column width: register 2 */
+	outb	%al, $GDC_MODE_1
+	movb	%bl, %al
+	shrb	$3, %al
+	andb	$0x01, %al
+	orb	$0x0a, %al		/* KAC: register 5 */
+	outb	%al, $GDC_MODE_1
+	popw	%bx
+	popw	%ax
+	ret
 
 /*
  * Publish PEGC in the BIOS work area only when the board acknowledges the
