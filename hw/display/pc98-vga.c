@@ -4505,11 +4505,18 @@ static void render_gfx_screen(VGAState *s)
     uint8_t b, r, g, e = 0;
     uint32_t *addr;
 
+	uint16_t SL1,SL2;
+	SL1= ( s->gdc_gfx.ra[2]>>4|s->gdc_gfx.ra[3]<<4 )&0x3ff;
+	SL2= ( s->gdc_gfx.ra[6]>>4|s->gdc_gfx.ra[7]<<4 )&0x3ff;
+	if(SL2 == 1)SL2 = 0;
+	if(SL2==SL1 && SL1 ==400)SL2=0;
+
     if (s->mode2[MODE2_256COLOR]) {
         bool mode_480 = s->pegc_enabled && s->mode2[MODE2_480LINE];
         const uint8_t *src = s->pegc_post;
         int height = mode_480 ? 480 : 400;
-        int pitch = 640;
+	if(s->height == 480 && !(mode_480))height = SL1+SL2;
+        int pitch = s->gdc_gfx.pitch * 8;
 
         if (!mode_480 && s->bank_disp == DIRTY_VRAM1) {
             src += 0x40000;
@@ -4572,12 +4579,17 @@ static void render_gfx_screen(VGAState *s)
 static bool update_display(void *opaque)
 {
     VGAState *s = opaque;
+	uint16_t SL1,SL2;
+	SL1= ( s->gdc_gfx.ra[2]>>4|s->gdc_gfx.ra[3]<<4 )&0x3ff;
+	SL2= ( s->gdc_gfx.ra[6]>>4|s->gdc_gfx.ra[7]<<4 )&0x3ff;
     bool pegc_480 = s->pegc_enabled && s->mode2[MODE2_256COLOR] &&
                     s->mode2[MODE2_480LINE];
     uint8_t chr_start = pegc_480 ? 0 : s->gdc_chr.start;
 
     /* render screen */
     s->height = pegc_480 ? 480 : 400;
+    if (SL1 > 480) SL1 = 480;//1023?
+    if(s->height == 480 && !(pegc_480))s->height = SL1 +SL2;
     if (s->mode1[MODE1_DISP]) {
         if (s->dirty & DIRTY_PALETTE) {
             /* update palette */
