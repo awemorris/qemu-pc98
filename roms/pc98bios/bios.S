@@ -109,6 +109,9 @@
 	 * Firmware code does not participate in AP startup; the operating
 	 * system uses the advertised local APICs and sends INIT/SIPI itself.
 	 */
+ .org 0x00dd8
+ .ascii "Copyright (C)"//さすがにそのままの文字列でもよろしくないが ここにプロテクト用文字列
+
 	.org	0x0cc40
 mps_table_reserve:
 	.fill	0x200, 1, 0xff
@@ -140,6 +143,10 @@ pnp_installation_check:
 	.ascii	"PC98"			/* OEM device identifier */
 	.word	0x0000			/* real-mode BIOS data segment */
 	.long	0x00000000		/* protected-mode BIOS data base */
+
+
+.org 0xd38e
+//この位置の命令列も見られている
 
 	/*
 	 * PC-9821 machine-capability table at physical F8E80h.
@@ -246,8 +253,11 @@ cold_start:
 	 * even though the kernel and Core-Graph driver have already started.
 	 */
 	movw	$0x1900, 0x054a
-	movw	$0x704f, 0x054c
+	movw	$0x7c4f, 0x054c	//5MHzと正しく申告
 	call	pegc_probe
+ 	movb	$0xc0, %ch		//初期設定 必須
+ 	movb	$0x42, %ah
+ 	int	$0x18
 	/*
 	 * BIOS_FLAG0 bit 1 advertises the 1-MiB floppy interface (the native
 	 * PC-98 1.2-MiB format).  The controller exists even when no medium is
@@ -1226,11 +1236,31 @@ keyboard_buffer_make:
 	 * omitted it and therefore returned Shift+A as lowercase 'a'. */
 	testb	$0x01, KB_SHIFT
 	jz	keyboard_shift_ascii_done
-	cmpb	$'a', %al
+	cmpb	$0x21, %al
 	jb	keyboard_shift_ascii_done
+	cmpb	$0x3a, %al
+	jb	keyboard_shift_number
+	cmpb	$'a', %al
+	jb	keyboard_shift_special
 	cmpb	$'z', %al
-	ja	keyboard_shift_ascii_done
+	ja	keyboard_shift_special
 	subb	$('a' - 'A'), %al
+	jmp	keyboard_shift_ascii_done
+keyboard_shift_number:
+	cmpb	$0x2f, %al	// "/"
+	ja	1f
+	addb	$0x10, %al	// "?"
+	jmp	keyboard_shift_ascii_done
+1:	cmpb	$0x30, %al
+	jbe	keyboard_shift_ascii_done
+	subb	$0x10, %al
+	jmp	keyboard_shift_ascii_done
+keyboard_shift_special:
+	cmpb	$0x5f, %al
+	je	keyboard_shift_ascii_done
+	cmp	$0x3c, %al
+	jb	keyboard_shift_ascii_done
+	addb	$0x20, %al
 keyboard_shift_ascii_done:
 	/*
 	 * The direct key-state byte uses bit 4 for CTRL (scan code 74h).
@@ -1343,6 +1373,8 @@ int18:
 	je	int18_cursor_position
 	cmpb	$0x16, %ah
 	je	int18_text_clear
+	cmpb	$0x30, %ah
+	je	int18_hires_set
 	cmpb	$0x31, %ah
 	je	int18_hires_status
 	cmpb	$0x40, %ah
@@ -1646,17 +1678,6 @@ int18_text_clear:
 	popw	%di
 	popw	%cx
 	popw	%ax
-	jmp	int18_return
-
-int18_hires_status:
-	/*
-	 * Xa7-class machines expose the 31-kHz display status extension.
-	 * AL bits 3/2 report the available/current horizontal rate; BH encodes
-	 * the current screen selection.  The power-on 640x400 mode is 31 kHz,
-	 * screen zero, 25 text rows.
-	 */
-	movb	$0x0c, %al
-	movb	$0x01, %bh
 	jmp	int18_return
 
 /*
@@ -2083,41 +2104,6 @@ printer_write_byte:
 	popw	%ax
 	ret
 
-int1a_pci:
-	/*
-	 * The same free BIOS also runs on non-PCI pc9801.  Report the PCI
-	 * function as unsupported there instead of banking the IDE ROM into
-	 * D8000 and jumping into its unrelated dispatch table.
-	 */
-	pushw	%bp
-	movw	%sp, %bp
-	pushw	%ax
-	pushw	%dx
-	movl	$0x80000000, %eax
-	movw	$PCI_CONF_ADDR, %dx
-	outl	%eax, %dx
-	movw	$PCI_CONF_DATA, %dx
-	inl	%dx, %eax
-	cmpl	$0xffffffff, %eax
-	jne	1f
-	popw	%dx
-	popw	%ax
-	movb	$0x81, %ah
-	orw	$0x0001, 6(%bp)
-	popw	%bp
-	iret
-1:
-	popw	%dx
-	popw	%ax
-	popw	%bp
-	pushw	%ax
-	pushw	%dx
-	movw	$PCI_ROM_SELECT, %dx
-	movb	$0x01, %al
-	outb	%al, %dx
-	popw	%dx
-	popw	%ax
-	ljmp	$0xd800, $0x001b
 
 /*
  * INT 1Bh disk dispatcher.
@@ -4035,6 +4021,90 @@ pegc_probe:
 	popw	%dx
 	popw	%ax
 	ret
+
+int18_hires_set:
+	pushw	%bx
+	movw	$0x597,%bx
+	movb	(%bx), %bl
+	testb	$0x80, %bl
+	popw	%bx
+	jne	hires_set2
+	movb	$0x1, %al
+	movb	$0x1, %bh
+	jmp	int18_return
+hires_set2:
+	movb	$0x7, %al
+	outb	%al, $0x6a
+	test	$0x10,%bh
+	jne	single
+	movb	$0x68, %al
+	jmp	dual
+single:
+	movb	$0x69, %al
+dual:
+	outb	%al, $0x6a
+	test	$0x8, %al
+	je	color16
+	movb	$0x1, %ah
+	movb	$0x21, %al
+	jmp	color256
+color16:
+	xorb	%ah, %ah
+	movb	$0x20, %al
+color256:
+	outb	%al, $0x6a
+	movb	$0x6, %al
+	outb	%al, $0x6a
+	movw	$0x501, %ax
+	jmp	int18_return
+
+int18_hires_status:
+	/*
+	 * Xa7-class machines expose the 31-kHz display status extension.
+	 * AL bits 3/2 report the available/current horizontal rate; BH encodes
+	 * the current screen selection.  The power-on 640x400 mode is 31 kHz,
+	 * screen zero, 25 text rows.
+	 */
+	movb	$0x0c, %al
+	movb	$0x01, %bh
+	jmp	int18_return
+
+int1a_pci:
+	/*
+	 * The same free BIOS also runs on non-PCI pc9801.  Report the PCI
+	 * function as unsupported there instead of banking the IDE ROM into
+	 * D8000 and jumping into its unrelated dispatch table.
+	 */
+	pushw	%bp
+	movw	%sp, %bp
+	pushw	%ax
+	pushw	%dx
+	movl	$0x80000000, %eax
+	movw	$PCI_CONF_ADDR, %dx
+	outl	%eax, %dx
+	movw	$PCI_CONF_DATA, %dx
+	inl	%dx, %eax
+	cmpl	$0xffffffff, %eax
+	jne	1f
+	popw	%dx
+	popw	%ax
+	movb	$0x81, %ah
+	orw	$0x0001, 6(%bp)
+	popw	%bp
+	iret
+1:
+	popw	%dx
+	popw	%ax
+	popw	%bp
+	pushw	%ax
+	pushw	%dx
+	movw	$PCI_ROM_SELECT, %dx
+	movb	$0x01, %al
+	outb	%al, %dx
+	popw	%dx
+	popw	%ax
+	ljmp	$0xd800, $0x001b
+
 
 	/* CPU reset while the main bank is already selected. */
 	.org	0x17ff0
