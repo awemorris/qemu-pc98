@@ -1236,9 +1236,16 @@ keyboard_buffer_make:
 	 * omitted it and therefore returned Shift+A as lowercase 'a'. */
 	testb	$0x01, KB_SHIFT
 	jz	keyboard_shift_ascii_done
+	/* Scan 33h is the ろ key. Its unshifted ASCII is 0; shifted ASCII is '_'. */
+	cmpb	$0x33, %ah
+	jne	1f
+	movb	$'_', %al
+	jmp	keyboard_shift_ascii_done
+1:
 	cmpb	$0x21, %al
 	jb	keyboard_shift_ascii_done
-	cmpb	$0x3a, %al
+	/* ':' and ';' fall through the same -0x10 path and become '*' and '+'. */
+	cmpb	$0x3c, %al
 	jb	keyboard_shift_number
 	cmpb	$'a', %al
 	jb	keyboard_shift_special
