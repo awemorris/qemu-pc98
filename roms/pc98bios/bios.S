@@ -2028,15 +2028,13 @@ key_dequeue:
  * first free implementation treats the legacy service as a no-op.
  */
 int1a:
-	cmpb	$0xb1, %ah
-	je	int1a_pci
-	cmpb	$0xb4, %ah
-	je	int1a_pci
-	pushw	%ds
-	pushw	%dx
-	jmp	int1a_legacy_entry
-
-	.fill	0x19 - (. - int1a), 1, 0x90
+	jmp	int1a_prepare
+	.fill	0x19 - (. - int1a) - 4, 1, 0x90
+int1f_pci:
+	movb	$0xb1, %ah		//2byte
+int1a_prepare:
+	pushw	%ds			//1byte
+	pushw	%dx			//1byte
 int1a_legacy_entry:
 	/*
 	 * NEC DOS's temporary INT 1Ah wrapper enters this fixed +19h entry
@@ -2057,6 +2055,10 @@ int1a_legacy_entry:
 	je	int1a_printer_init
 	cmpb	$0x30, %ah
 	je	int1a_printer_write_buffer
+	cmpb	$0xb1, %ah
+	je	int1a_pci0
+	cmpb	$0xb4, %ah
+	je	int1a_pci0
 	jmp	int1a_legacy_return
 
 int1a_printer_init:
@@ -3395,6 +3397,8 @@ int1c_write_hrtimer:
  * NT APM/Legacy Support driver.
  */
 int1f:
+	cmpb	$0xcc, %ah
+	je	int1f_pci
 	cmpb	$0x9a, %ah
 	je	int1f_apm
 	testb	$0x80, %ah
@@ -3673,22 +3677,6 @@ int1f_move_real:
 int1f_move_error:
 	stc
 
-int1f_move_return:
-	popal
-	popw	%es
-	popw	%ds
-	jc	1f
-	pushw	%bp
-	movw	%sp, %bp
-	andw	$0xfffe, %ss:6(%bp)
-	popw	%bp
-	iret
-1:
-	pushw	%bp
-	movw	%sp, %bp
-	orw	$0x0001, %ss:6(%bp)
-	popw	%bp
-	iret
 
 	/*
 	 * Stable fixed-disk dispatcher entry used by PC-98 option ROMs.
@@ -4075,7 +4063,9 @@ int18_hires_status:
 	movb	$0x0c, %al
 	movb	$0x01, %bh
 	jmp	int18_return
-
+int1a_pci0:
+	popw	%dx
+	popw	%ds
 int1a_pci:
 	/*
 	 * The same free BIOS also runs on non-PCI pc9801.  Report the PCI
@@ -4084,7 +4074,7 @@ int1a_pci:
 	 */
 	pushw	%bp
 	movw	%sp, %bp
-	pushw	%ax
+	pushl	%eax
 	pushw	%dx
 	movl	$0x80000000, %eax
 	movw	$PCI_CONF_ADDR, %dx
@@ -4094,14 +4084,14 @@ int1a_pci:
 	cmpl	$0xffffffff, %eax
 	jne	1f
 	popw	%dx
-	popw	%ax
+	popl	%eax
 	movb	$0x81, %ah
 	orw	$0x0001, 6(%bp)
 	popw	%bp
 	iret
 1:
 	popw	%dx
-	popw	%ax
+	popl	%eax
 	popw	%bp
 	pushw	%ax
 	pushw	%dx
@@ -4112,6 +4102,22 @@ int1a_pci:
 	popw	%ax
 	ljmp	$0xd800, $0x001b
 
+int1f_move_return:
+	popal
+	popw	%es
+	popw	%ds
+	jc	1f
+	pushw	%bp
+	movw	%sp, %bp
+	andw	$0xfffe, %ss:6(%bp)
+	popw	%bp
+	iret
+1:
+	pushw	%bp
+	movw	%sp, %bp
+	orw	$0x0001, %ss:6(%bp)
+	popw	%bp
+	iret
 
 	/* CPU reset while the main bank is already selected. */
 	.org	0x17ff0
